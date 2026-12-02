@@ -1,0 +1,36 @@
+// Dump CockroachDB state when the benchmarks fail.
+                                // No backslashes below, Groovy would eat them.
+                                sh '''
+                                    set +ex
+
+                                    probe() {
+                                        echo "CRDB-DEBUG === $1 ==="
+                                        date -u
+                                        pgrep -a -x cockroach || echo 'no cockroach process'
+                                        cockroach sql --insecure --host=localhost:26257 -e 'SELECT 1' 2>&1 | tail -n 3
+                                        free -m
+                                        cat /sys/fs/cgroup/memory.events
+                                    }
+
+                                    probe 'before benchmarks'
+
+                                    go test -parallel 1 -p 16 -vet=off -timeout 60m -short -run XYZXYZXYZXYZ -bench . -benchtime 1x ./...
+                                    rc=$?
+
+                                    if [ "$rc" -ne 0 ]; then
+                                        probe 'after benchmarks'
+                                        df -h /tmp
+                                        ls -l /tmp/crdb/logs
+                                        echo 'CRDB-DEBUG === stderr log ==='
+                                        head -n 60 /tmp/crdb/logs/cockroach-stderr.log | cut -c1-300
+                                        echo 'CRDB-DEBUG === error and fatal lines ==='
+                                        grep -hE '^[EF][0-9]{6}' /tmp/crdb/logs/cockroach.log | tail -n 30 | cut -c1-300
+                                        echo 'CRDB-DEBUG === log tail ==='
+                                        tail -n 30 /tmp/crdb/logs/cockroach.log | cut -c1-300
+                                        echo 'CRDB-DEBUG === kernel ==='
+                                        dmesg 2>&1 | grep -iE 'oom|killed process|cockroach|not permitted' | tail -n 20
+                                        echo 'CRDB-DEBUG === end ==='
+                                    fi
+
+                                    exit "$rc"
+                                '''
