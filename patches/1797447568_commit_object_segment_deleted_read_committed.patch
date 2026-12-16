@@ -1,0 +1,34 @@
+diff --git a/satellite/metabase/commit_object_test.go b/satellite/metabase/commit_object_test.go
+index fbc364ea0..ab4d0a76c 100644
+--- a/satellite/metabase/commit_object_test.go
++++ b/satellite/metabase/commit_object_test.go
+@@ -24,6 +24,7 @@ import (
+ 	"storj.io/storj/satellite/metabase"
+ 	"storj.io/storj/satellite/metabase/metabasetest"
+ 	"storj.io/storj/satellite/metainfo"
++	"storj.io/storj/shared/dbutil/pgutil"
+ 	"storj.io/storj/shared/dbutil/txutil"
+ 	"storj.io/storj/shared/tagsql"
+ )
+@@ -4208,6 +4209,21 @@ func TestCommitObjectSegmentDeleted(t *testing.T) {
+ 		metabasetest.CreatePendingObject(ctx, t, db, obj, 2)
+ 
+ 		rawDB := db.ChooseAdapter(obj.ProjectID).(interface{ UnderlyingDB() tagsql.DB }).UnderlyingDB()
++		if rawDB.Name() == tagsql.PostgresName {
++			// CockroachDB behind a postgres:// URL defaults to serializable, unlike Postgres.
++			var database string
++			require.NoError(t, rawDB.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database))
++			alter := `ALTER DATABASE ` + pgutil.QuoteIdentifier(database)
++			_, err := rawDB.ExecContext(ctx, alter+` SET default_transaction_isolation = 'read committed'`)
++			require.NoError(t, err)
++			// Test databases can be reused.
++			defer func() {
++				_, err := rawDB.ExecContext(ctx, alter+` RESET default_transaction_isolation`)
++				require.NoError(t, err)
++			}()
++			// Only new sessions get the database's default.
++			rawDB.SetMaxIdleConns(0)
++		}
+ 		query := `DELETE FROM segments WHERE stream_id = $1 AND position = $2`
+ 		if rawDB.Name() == tagsql.TiDBName {
+ 			query = `DELETE FROM segments WHERE stream_id = ? AND position = ?`
